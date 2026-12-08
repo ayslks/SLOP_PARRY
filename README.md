@@ -4,13 +4,11 @@
 
 > 战斗机制参考：《绝区零》
 
-## 🎬 官方宣传短片（1080p · 中文配音 · 37.5s）
+## 🎬 官方宣传短片（中文配音 · 37.5s）
 
-[![▶ 点击播放/下载《八股弹反：AI 味粉碎机》1080p 宣传短片](docs/cover.png)](https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4)
+[![▶ 点击带声在线观看完整宣传片（免下载）](docs/trailer-preview.gif)](https://ayslks.github.io/SLOP_PARRY/trailer.html)
 
-<video src="https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4" controls width="100%" poster="docs/cover.png"></video>
-
-> ▶ **[直接播放 / 下载 1080p 宣传短片（MP4 · 34.5 MB）](https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4)** ｜ **[仓库内查看视频文件](docs/slop-parry-trailer.mp4)**
+> ▶ **[在线带声播放完整宣传片（无需下载 · 浏览器直放）](https://ayslks.github.io/SLOP_PARRY/trailer.html)** ｜ 🎮 **[立即在线试玩游戏](https://ayslks.github.io/SLOP_PARRY/)** ｜ ⬇ **[下载 1080p 原版 MP4](https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4)**
 
 ## ✨ 核心特色
 
@@ -35,12 +33,15 @@
 
 ## 🎮 快速游玩
 
-### 方式一：下载绿色免安装单文件版（推荐 · 零依赖双击即玩）
+### 方式一：浏览器直接在线开玩（免下载）
+- 👉 **在线试玩地址**：https://ayslks.github.io/SLOP_PARRY/
+- 👉 **在线观看带中文配音宣传片**：https://ayslks.github.io/SLOP_PARRY/trailer.html
+
+### 方式二：下载绿色免安装单文件版（离线双击即玩）
 - **一键下载绿色压缩包（含启动脚本与玩法说明，116 KB）**：[SLOP_PARRY_v1.0.0_Portable.zip](https://github.com/ayslks/SLOP_PARRY/raw/main/downloads/SLOP_PARRY_v1.0.0_Portable.zip)
 - **一键下载单文件离线版（394 KB，下载后直接双击打开）**：[八股弹反_AI味粉碎机.html](https://github.com/ayslks/SLOP_PARRY/raw/main/downloads/%E5%85%AB%E8%82%A1%E5%BC%B9%E5%8F%8D_AI%E5%91%B3%E7%B2%89%E7%A2%8E%E6%9C%BA.html)
-- 也可在 **[Releases](https://github.com/ayslks/SLOP_PARRY/releases)** 查看发布标签，或在仓库 **Settings → Pages** 中将 Source 选为 `Deploy from a branch -> gh-pages / (root)` 一键开启在线试玩！
 
-### 方式二：源码本地运行
+### 方式三：源码本地运行
 ```bash
 git clone https://github.com/ayslks/SLOP_PARRY.git
 cd SLOP_PARRY
