@@ -27,10 +27,10 @@
 
 ## 🎮 快速游玩
 
-### 方式一：下载绿色免安装单文件版（推荐）
-前往本仓库右侧 **[Releases](https://github.com/ayslks/SLOP_PARRY/releases)** 下载：
-- `SLOP_PARRY_v1.0.0_Portable.zip`（解压后双击 `八股弹反_AI味粉碎机.html` 或 `启动游戏.bat`）
-- 或直接下载单文件 `八股弹反_AI味粉碎机.html`，**双击即可用任意浏览器离线畅玩，无需 Node.js、无需本地服务器**！
+### 方式一：下载绿色免安装单文件版（推荐 · 零依赖双击即玩）
+- **一键下载绿色压缩包（含启动脚本与玩法说明，116 KB）**：[SLOP_PARRY_v1.0.0_Portable.zip](https://github.com/ayslks/SLOP_PARRY/raw/main/downloads/SLOP_PARRY_v1.0.0_Portable.zip)
+- **一键下载单文件离线版（394 KB，下载后直接双击打开）**：[八股弹反_AI味粉碎机.html](https://github.com/ayslks/SLOP_PARRY/raw/main/downloads/%E5%85%AB%E8%82%A1%E5%BC%B9%E5%8F%8D_AI%E5%91%B3%E7%B2%89%E7%A2%8E%E6%9C%BA.html)
+- 也可在 **[Releases](https://github.com/ayslks/SLOP_PARRY/releases)** 查看发布标签，或在仓库 **Settings → Pages** 中将 Source 选为 `Deploy from a branch -> gh-pages / (root)` 一键开启在线试玩！
 
 ### 方式二：源码本地运行
 ```bash
