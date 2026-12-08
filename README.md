@@ -4,7 +4,13 @@
 
 > 战斗机制参考：《绝区零》
 
-![SLOP PARRY Cover](docs/cover.png)
+## 🎬 官方宣传短片（1080p · 中文配音 · 37.5s）
+
+[![▶ 点击播放/下载《八股弹反：AI 味粉碎机》1080p 宣传短片](docs/cover.png)](https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4)
+
+<video src="https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4" controls width="100%" poster="docs/cover.png"></video>
+
+> ▶ **[直接播放 / 下载 1080p 宣传短片（MP4 · 34.5 MB）](https://github.com/ayslks/SLOP_PARRY/raw/main/docs/slop-parry-trailer.mp4)** ｜ **[仓库内查看视频文件](docs/slop-parry-trailer.mp4)**
 
 ## ✨ 核心特色
 
