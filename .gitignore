@@ -1,0 +1,35 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Build & Dependencies
+node_modules
+dist
+dist-ssr
+release
+*.local
+
+# Remotion Promo Video Generated Media & Renders (reproducible via scripts)
+promo-video/node_modules
+promo-video/out
+promo-video/build
+promo-video/public/trailer-ost.wav
+promo-video/public/vo
+promo-video/scripts/_vo_raw
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
