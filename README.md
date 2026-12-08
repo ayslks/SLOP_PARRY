@@ -1,6 +1,7 @@
 # ⌫ 八股弹反：AI 味粉碎机 // SLOP PARRY
 
 > 一款风潮流复古动作弹反游戏——挥舞「`⌫ BACKSPACE` 退格斩舰刀」，迎战四大 AI 八股天王，劈碎全网 90+ 真实 AI 口癖与八股文，破招专属二阶段大招，打出 `WIPEOUT` `S+` 终结处决！
+
 > 战斗机制参考：《绝区零》
 
 ![SLOP PARRY Cover](docs/cover.png)
