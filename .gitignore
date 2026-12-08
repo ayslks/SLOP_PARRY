@@ -14,13 +14,8 @@ dist-ssr
 release
 *.local
 
-# Remotion Promo Video Generated Media & Renders (reproducible via scripts)
-promo-video/node_modules
-promo-video/out
-promo-video/build
-promo-video/public/trailer-ost.wav
-promo-video/public/vo
-promo-video/scripts/_vo_raw
+# Local Remotion promo video workspace (not tracked in game repo)
+promo-video/
 
 # Editor & OS files
 .vscode/*

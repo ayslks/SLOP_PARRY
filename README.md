@@ -25,7 +25,6 @@
   - **失衡值（DAZE 100%）彩虹破防** 与 **喧响 3000 终结技**，触发漫画宽银幕连斩与经典 **`WIPEOUT // AI 味已清零`** 战绩回执。
 - **开场/二阶段/局内漫画剧情演出 + 零依赖 Web Audio 动态合成原声**：
   - 4 首不同 BPM 与音阶的电子放克/摇滚实时合成 BGM，二阶段自动叠加主音层、子弹时间自动低通滤波。
-- **内置 Remotion 1080p 高燃宣传片工程**（`promo-video/`）：含 120 BPM 卡点原声合成脚本与多角色神经语音中文配音脚本。
 
 ![Combat Preview](docs/combat.png)
 
@@ -66,21 +65,6 @@ npm run package:portable
 | **💥 失衡处决 / 喧响大招** | `E` / `Q` | 失衡时 `左键` | Boss 失衡 100% 或喧响满 3000 发动粉碎处决 |
 | **⚔ 主动快斩** | `F` | 底部快斩按钮 | 间隙补刀与积攒喧响值 |
 | **⏸ 暂停** | `Esc` / `P` | 顶部暂停按钮 | 暂停 / 继续战斗 |
-
----
-
-## 🎬 宣传短片工程 (`promo-video/`)
-
-仓库内置完整的 Remotion 宣传片源码与全自动配音/配乐生成脚本：
-
-```bash
-cd promo-video
-npm install
-node scripts/generate-ost.mjs      # 生成 120 BPM 卡点电音原声 WAV
-python scripts/generate-vo.py      # 调用 edge-tts + ffmpeg 生成中文多角色配音
-npm run dev                        # 打开 Remotion Studio 实时预览
-npx remotion render SlopParryTrailer out/slop-parry-trailer.mp4 --codec=h264 --crf=18
-```
 
 ---
 
