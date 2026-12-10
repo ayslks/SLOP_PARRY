@@ -1,10 +1,12 @@
-import type { BossConfig, BossId } from './types';
+import { EXTRA_BOSS_PATTERNS, normalizePattern, OMNI_SLOP_BOSS } from './bossExpansions';
+import type { BossConfig, BossId, MainBossId } from './types';
 
-export const BOSS_ORDER: BossId[] = ['dafeiyu', 'fangyulong', 'jiqimao', 'xianliuke'];
+export const BOSS_ORDER: MainBossId[] = ['dafeiyu', 'fangyulong', 'jiqimao', 'xianliuke'];
+export const ALL_BOSS_ORDER: BossId[] = ['dafeiyu', 'fangyulong', 'jiqimao', 'xianliuke', 'omnislop'];
 
-export const BOSSES: Record<BossId, BossConfig> = {
+const BASE_BOSSES: Record<MainBossId, BossConfig> = {
   // =========================================================================
-  // CH-01: 大肥鱼 (DeepSeek V3 / R1)
+  // CH-01: 大肥鱼 (DEEP-WHALE // R1)
   // 核心八股：生理三件套(骨节泛白/喉结滚动/空气凝固)、体制内黑话(赋能/抓手/闭环)、
   //           总分总三段式、R1 思维链内耗、小红书尬演、服务器繁忙 503
   // =========================================================================
@@ -419,7 +421,7 @@ export const BOSSES: Record<BossId, BossConfig> = {
   },
 
   // =========================================================================
-  // CH-02: 防御龙 (ChatGPT / GPT-4o / GPT-5)
+  // CH-02: 防御龙 (SAFE-WYRM // 4o)
   // 核心八股：破折号狂魔(——)、不是X而是Y、说白了/甚至、
   //           油腻安慰体(稳稳地接住你/不躲不绕不逃)、拍马屁(问到点子上)、
   //           作为AI端水护盾、结尾强推表格清单
@@ -489,7 +491,7 @@ export const BOSSES: Record<BossId, BossConfig> = {
         ],
       },
       {
-        category: 'GPT-4o 专属油腻安慰 & 拍马屁',
+        category: '4o 专属油腻安慰 & 拍马屁',
         items: [
           '我在这里，不躲、不绕、不逃，稳稳地接住你！',
           '你问到了点子上！这是一个非常深刻且直击要害的问题！',
@@ -806,7 +808,7 @@ export const BOSSES: Record<BossId, BossConfig> = {
   },
 
   // =========================================================================
-  // CH-03: 极其猫 (Gemini 2.5 / 3.0)
+  // CH-03: 极其猫 (HYPER-NEKO // ✦)
   // 核心八股：冠绝群雄的“极其/极佳/极具/深远/显著”、机翻翻译腔(在当今快节奏的世界中/Delve)、
   //           交织与碰撞/宛如画卷/凝视虚空、浆糊代码也夸“极佳扩展性”、车轱辘复读 + 胡编文献
   // =========================================================================
@@ -1169,7 +1171,7 @@ export const BOSSES: Record<BossId, BossConfig> = {
   },
 
   // =========================================================================
-  // CH-04: 限流克 (Claude 3.5 / 3.7 / 4 / Sonnet / Opus)
+  // CH-04: 限流克 (QUOTA-DUELIST // 5H)
   // 核心八股：世界名梗“你绝对是对的！(You're absolutely right!)”、极速滑跪道歉、
   //           心理医生圣母腔(我能理解你的感受/愿你在星辰大海)、知音体结尾升华(或许这就是真正启示)、
   //           程序员噩梦(此处省略其余代码)、偷电式 5 小时限流 & 教导主任说教
@@ -1251,7 +1253,7 @@ export const BOSSES: Record<BossId, BossConfig> = {
         category: '程序员血压炸裂：省略代码 & 偷电限流',
         items: [
           '// ... 此处省略其余 400 行核心代码，保持不变',
-          '用 Claude 就像在偷电：您的消息额度仅剩 1 句！',
+          '用限流剑客就像在偷电：您的消息额度仅剩 1 句！',
           'You’ve hit your message limit · 请 5 小时后再试！',
           '教导主任上线：我们应保持尊重与健康的关系，请开启新对话！',
         ],
@@ -1439,7 +1441,7 @@ export const BOSSES: Record<BossId, BossConfig> = {
             text: '您已达到 5 小时消息上限，物理闭嘴！',
             textPool: [
               '您已达到 5 小时消息上限，物理闭嘴！',
-              '用 Claude 就像在偷电：请 4 小时 59 分后再试！',
+              '用限流剑客就像在偷电：请 4 小时 59 分后再试！',
             ],
             retort: '给我无限续杯!',
             damage: 19,
@@ -1590,5 +1592,45 @@ export const BOSSES: Record<BossId, BossConfig> = {
         ],
       },
     ],
+  },
+};
+
+const DEFAULT_HURT_LINES: Record<MainBossId, string[]> = {
+  dafeiyu: ['嘶！差点被公文黑话催眠了！', '别再骨节泛白了，稳住架势！', '差点吃满思维链过载！'],
+  fangyulong: ['呃！好油腻的破折号重击！', '别稳稳接住了，我架势要晃了！', '合规红光得看动作闪避！'],
+  jiqimao: ['啧！满屏形容词差点闪瞎眼！', '好狡猾的慢爪虚晃！', '别被机翻画卷带偏节奏！'],
+  xianliuke: ['唔！这滑跪刺剑太阴了！', '差点真被 5 小时限流了！', '看清红光中文，赶紧拉远调架势！'],
+};
+
+function buildBossConfig(id: MainBossId): BossConfig {
+  const base = BASE_BOSSES[id];
+  const mergedPatterns = [...base.patterns, ...EXTRA_BOSS_PATTERNS[id]].map(normalizePattern);
+  return {
+    ...base,
+    story: {
+      ...base.story,
+      playerHurtLines: DEFAULT_HURT_LINES[id],
+    },
+    ultimate: {
+      ...base.ultimate,
+      beats: base.ultimate.beats.map((b) => ({
+        ...b,
+        telegraphType:
+          b.telegraphType ??
+          (b.kind === 'dodge' ? 'beam_charge' : b.isFeint ? 'feint_hold' : b.shape === 'lunge' ? 'thrust' : 'overhead'),
+      })),
+    },
+    patterns: mergedPatterns,
+  };
+}
+
+export const BOSSES: Record<BossId, BossConfig> = {
+  dafeiyu: buildBossConfig('dafeiyu'),
+  fangyulong: buildBossConfig('fangyulong'),
+  jiqimao: buildBossConfig('jiqimao'),
+  xianliuke: buildBossConfig('xianliuke'),
+  omnislop: {
+    ...OMNI_SLOP_BOSS,
+    patterns: OMNI_SLOP_BOSS.patterns.map(normalizePattern),
   },
 };

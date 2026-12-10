@@ -2,21 +2,36 @@ import { drawBossRig } from './bossRenderer';
 import type {
   ActiveSlopAttack,
   Afterimage,
+  AttackKind,
   BattlePhaseState,
   BossConfig,
   CharShard,
   FloatingCallout,
   Particle,
   PlayerPose,
+  PlayerStance,
+  TelegraphType,
 } from './types';
 
 export const VIRTUAL_W = 1280;
 export const VIRTUAL_H = 720;
-export const PLAYER_BASE_X = 224;
+export const PLAYER_FAR_X = 212;
+export const PLAYER_CLOSE_X = 356;
+export const PLAYER_BASE_X = PLAYER_FAR_X;
 export const PLAYER_BASE_Y = 472;
-export const PARRY_LINE_X = 312;
+export const PARRY_LINE_FAR_X = 300;
+export const PARRY_LINE_CLOSE_X = 444;
+export const PARRY_LINE_X = PARRY_LINE_FAR_X;
 export const BOSS_BASE_X = 1044;
 export const BOSS_BASE_Y = 398;
+
+export function getStancePlayerX(stance: PlayerStance): number {
+  return stance === 'close' ? PLAYER_CLOSE_X : PLAYER_FAR_X;
+}
+
+export function getStanceParryLineX(stance: PlayerStance): number {
+  return stance === 'close' ? PARRY_LINE_CLOSE_X : PARRY_LINE_FAR_X;
+}
 
 export interface RenderFrameState {
   boss: BossConfig;
@@ -28,9 +43,17 @@ export interface RenderFrameState {
   bossWindup: number;
   bossLunge: number;
   bossStunned: boolean;
+  bossTelegraphType: TelegraphType | null;
+  bossTelegraphKind: AttackKind | null;
+  bossTelegraphCharge: number;
+  bossRecoveryOpen: boolean;
 
   playerX: number;
   playerY: number;
+  playerStance: PlayerStance;
+  parryLineX: number;
+  playerPosturePct: number;
+  playerPostureBroken: boolean;
   playerPose: PlayerPose;
   playerPoseTimer: number;
   playerHitFlash: number;
@@ -48,10 +71,16 @@ export interface RenderFrameState {
   shakeY: number;
   cameraZoom: number;
   cameraTilt: number;
+  cameraPanX: number;
   impactFrameTimer: number;
   impactAccent: string;
   slowMoIntensity: number;
   chromaticAmount: number;
+  beatPhase: number;
+
+  reducedFlash: boolean;
+  textScale: number;
+  blindReadMode: boolean;
 
   executeHits: number;
   executeBanner: string;
@@ -59,7 +88,7 @@ export interface RenderFrameState {
   wipeoutTimer: number;
 
   bossUltActive: boolean;
-  bossUltIntroProgress: number; // 0..1 during charge animation, 1 during active
+  bossUltIntroProgress: number;
   bossUltDangerRatio: number;
   bossUltMetricText: string;
 
@@ -96,8 +125,8 @@ export function renderArenaFrame(
   viewH: number,
   frame: RenderFrameState,
 ): void {
-  const { boss, time, impactFrameTimer, slowMoIntensity, state } = frame;
-  const isImpact = impactFrameTimer > 0;
+  const { boss, time, impactFrameTimer, slowMoIntensity, state, reducedFlash } = frame;
+  const isImpact = impactFrameTimer > 0 && !reducedFlash;
   const isWipeout = state === 'wipeout';
 
   ctx.save();
@@ -122,9 +151,9 @@ export function renderArenaFrame(
   ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
 
-  // Dynamic ZZZ Camera transform (Zoom + Tilt + Directional Shake)
+  // Dynamic ZZZ Camera transform (Zoom + Tilt + Pan + Directional Shake)
   ctx.save();
-  ctx.translate(VIRTUAL_W / 2 + frame.shakeX, VIRTUAL_H / 2 + frame.shakeY);
+  ctx.translate(VIRTUAL_W / 2 + frame.shakeX + frame.cameraPanX, VIRTUAL_H / 2 + frame.shakeY);
   const wipeoutZoom = isWipeout ? 1.12 + Math.sin(frame.wipeoutTimer * 0.9) * 0.03 : 1;
   const zoom = frame.cameraZoom * wipeoutZoom;
   ctx.scale(zoom, zoom);
@@ -161,7 +190,7 @@ export function renderArenaFrame(
     }
   }
 
-  // 5. Boss Character Rig
+  // 5. Boss Character Rig (Action-first Impact-Synced Telegraphs!)
   drawBossRig(ctx, BOSS_BASE_X, BOSS_BASE_Y, 1.08, {
     id: boss.id,
     time,
@@ -172,13 +201,18 @@ export function renderArenaFrame(
     stunned: frame.bossStunned,
     hpRatio: frame.bossHpRatio,
     impactSilhouette: isImpact,
+    telegraphType: frame.bossTelegraphType,
+    telegraphKind: frame.bossTelegraphKind,
+    telegraphCharge: frame.bossTelegraphCharge,
+    recoveryOpen: frame.bossRecoveryOpen,
+    defeatDissolve: isWipeout ? Math.min(1, frame.wipeoutTimer / 2.8) : 0,
   });
 
   // 6. Player Dodge Afterimages
   for (const img of frame.afterimages) {
     ctx.save();
     ctx.globalAlpha = img.alpha * 0.55;
-    drawProtagonist(ctx, img.x, img.y, img.pose, 0, false, time, true, img.color);
+    drawProtagonist(ctx, img.x, img.y, img.pose, 0, false, time, true, img.color, frame.playerStance, 0);
     ctx.restore();
   }
 
@@ -193,6 +227,8 @@ export function renderArenaFrame(
     time,
     isImpact,
     isImpact ? '#0b0c10' : '#D8FF00',
+    frame.playerStance,
+    frame.playerPosturePct,
   );
 
   // 8. Parry Arc Shield Flash
@@ -203,7 +239,7 @@ export function renderArenaFrame(
   // 9. Incoming AI Slop Text Blades & Telegraph Cross-Stars
   for (const atk of frame.attacks) {
     if (!atk.resolved) {
-      drawSlopAttack(ctx, atk, time, boss.palette.primary);
+      drawSlopAttack(ctx, atk, time, boss.palette.primary, frame.textScale, frame.blindReadMode, frame.reducedFlash);
     }
   }
 
@@ -232,7 +268,7 @@ export function renderArenaFrame(
       drawComicSpeechBubble(
         ctx,
         BOSS_BASE_X - 40,
-        BOSS_BASE_Y - 168,
+        BOSS_BASE_Y - 184,
         frame.bossBubble.text,
         boss.palette.primary,
         '#0c0e16',
@@ -244,7 +280,7 @@ export function renderArenaFrame(
       drawComicSpeechBubble(
         ctx,
         frame.playerX + 44,
-        frame.playerY - 150,
+        frame.playerY - 196,
         frame.playerBubble.text,
         '#D8FF00',
         '#0c0e16',
@@ -407,37 +443,66 @@ function drawArenaBackground(ctx: CanvasRenderingContext2D, frame: RenderFrameSt
 }
 
 function drawParryZoneGuide(ctx: CanvasRenderingContext2D, frame: RenderFrameState): void {
-  // Subtle ZZZ tactical vertical parry sight-line in front of player
+  // Draw BOTH spatial stance zones (FAR vs CLOSE) + dynamic active parry sight-line + Hi-Fi Rush beat pulse!
   const hasYellowNear = frame.attacks.some((a) => !a.resolved && a.kind === 'parry' && a.progress > 0.58);
   const hasRedNear = frame.attacks.some((a) => !a.resolved && a.kind === 'dodge' && a.progress > 0.52);
+  const activeLineX = frame.parryLineX;
+  const beatGlow = Math.pow(1 - frame.beatPhase, 3);
 
   ctx.save();
+
+  // Floor tactical zone markers for FAR vs CLOSE spacing
+  const zones: { x: number; label: string; active: boolean; accent: string }[] = [
+    { x: PLAYER_FAR_X, label: '游离 [A] · 稳健回架势', active: frame.playerStance === 'far', accent: '#00F0FF' },
+    { x: PLAYER_CLOSE_X, label: '近身 [D] · +30% 压制', active: frame.playerStance === 'close', accent: '#FF6B00' },
+  ];
+  for (const z of zones) {
+    ctx.strokeStyle = z.active ? z.accent : 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = z.active ? 2.5 : 1.5;
+    ctx.fillStyle = z.active ? `${z.accent}1a` : 'rgba(255, 255, 255, 0.02)';
+    ctx.beginPath();
+    ctx.ellipse(z.x, 560, 56, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = z.active ? z.accent : 'rgba(148, 163, 184, 0.45)';
+    ctx.font = '900 10.5px "Noto Sans SC", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(z.label, z.x, 588);
+  }
+
+  // Active vertical parry line
   const lineColor = hasRedNear
-    ? 'rgba(255, 42, 75, 0.72)'
+    ? 'rgba(255, 42, 75, 0.78)'
     : hasYellowNear
-      ? 'rgba(216, 255, 0, 0.8)'
-      : 'rgba(255, 255, 255, 0.14)';
+      ? 'rgba(216, 255, 0, 0.85)'
+      : `rgba(216, 255, 0, ${0.15 + beatGlow * 0.28})`;
 
   ctx.strokeStyle = lineColor;
-  ctx.lineWidth = hasYellowNear || hasRedNear ? 3 : 1.5;
+  ctx.lineWidth = hasYellowNear || hasRedNear ? 3 : 1.5 + beatGlow * 1.4;
   ctx.setLineDash([8, 8]);
   ctx.beginPath();
-  ctx.moveTo(PARRY_LINE_X, 275);
-  ctx.lineTo(PARRY_LINE_X, 575);
+  ctx.moveTo(activeLineX, 270);
+  ctx.lineTo(activeLineX, 565);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Floor tactical reticle ring
-  ctx.strokeStyle = hasYellowNear ? '#D8FF00' : hasRedNear ? '#FF2A4B' : 'rgba(216, 255, 0, 0.25)';
+  // Beat-pulsing floor reticle ring at active Parry Line!
+  const beatRadius = 32 + beatGlow * 14;
+  ctx.strokeStyle = hasYellowNear
+    ? '#D8FF00'
+    : hasRedNear
+      ? '#FF2A4B'
+      : `rgba(0, 240, 255, ${0.28 + beatGlow * 0.55})`;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.ellipse(PARRY_LINE_X, 558, 36, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(activeLineX, 558, beatRadius, 10 + beatGlow * 3, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = hasRedNear ? '#FF2A4B' : '#D8FF00';
+  ctx.fillStyle = hasRedNear ? '#FF2A4B' : hasYellowNear ? '#D8FF00' : '#00F0FF';
   ctx.font = '700 11px "Chakra Petch", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(hasRedNear ? 'DODGE!' : 'PARRY LINE', PARRY_LINE_X, 580);
+  ctx.fillText(hasRedNear ? 'DODGE!' : 'PARRY LINE', activeLineX, 576);
   ctx.restore();
 }
 
@@ -475,22 +540,33 @@ function drawProtagonist(
   time: number,
   silhouette: boolean,
   accentColor: string,
+  stance: PlayerStance = 'far',
+  posturePct = 0,
 ): void {
   ctx.save();
   ctx.translate(x, y);
 
-  // Ground contact shadow
+  // Ground contact shadow + High Posture Warning Ring
   if (!silhouette) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.beginPath();
     ctx.ellipse(0, 86, 52, 13, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    if (posturePct >= 45) {
+      const ratio = Math.min(1, posturePct / 100);
+      ctx.strokeStyle = pose === 'posture_broken' ? '#FF2A4B' : posturePct >= 80 ? '#FF6B00' : '#FFE600';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(0, 86, 58, 16, 0, -Math.PI, -Math.PI + Math.PI * 2 * ratio);
+      ctx.stroke();
+    }
   }
 
   const breathe = Math.sin(time * 5.2) * 3;
-  let bodyLean = 0.08;
-  let swordAngle = -0.58;
-  let swordShiftX = 10;
+  let bodyLean = stance === 'close' ? 0.16 : 0.06;
+  let swordAngle = stance === 'close' ? -0.44 : -0.62;
+  let swordShiftX = stance === 'close' ? 16 : 10;
   let swordShiftY = -12;
 
   if (pose === 'parry_up') {
@@ -516,6 +592,11 @@ function drawProtagonist(
   } else if (pose === 'hurt') {
     bodyLean = -0.32;
     swordAngle = -2.2;
+  } else if (pose === 'posture_broken') {
+    bodyLean = -0.42 + Math.sin(time * 38) * 0.06;
+    swordAngle = 1.45;
+    swordShiftX = -8;
+    swordShiftY = 20;
   }
 
   const ink = '#090a0f';
@@ -726,6 +807,9 @@ function drawSlopAttack(
   atk: ActiveSlopAttack,
   time: number,
   bossPrimary: string,
+  textScale = 1,
+  blindReadMode = false,
+  reducedFlash = false,
 ): void {
   const isParry = atk.kind === 'parry';
   const mainColor = isParry ? '#FFE600' : '#FF2A4B';
@@ -736,8 +820,8 @@ function drawSlopAttack(
   // 1. Converging ZZZ Timing Ring right at the Target Impact Point
   const remaining = Math.max(0, 1 - atk.progress);
   const inSweetSpot = isParry
-    ? atk.progress >= 0.78 && atk.progress <= 1.12
-    : atk.progress >= 0.72 && atk.progress <= 1.14;
+    ? atk.progress >= 0.84 && atk.progress <= 1.09
+    : atk.progress >= 0.8 && atk.progress <= 1.1;
 
   ctx.save();
   ctx.translate(atk.targetX, atk.targetY);
@@ -760,8 +844,8 @@ function drawSlopAttack(
   ctx.restore();
 
   // 2. Iconic ZZZ Golden Cross-Star (✦) or Crimson X-Flash (✕) Telegraph Bloom!
-  if (atk.progress >= 0.56 && atk.progress <= 1.06) {
-    const flashPeak = 1 - Math.abs(atk.progress - 0.84) / 0.28;
+  if (atk.progress >= 0.56 && atk.progress <= 1.06 && !reducedFlash) {
+    const flashPeak = 1 - Math.abs(atk.progress - 0.86) / 0.28;
     const starScale = Math.max(0.2, Math.min(1.35, flashPeak * 1.45));
     ctx.save();
     ctx.translate(atk.x - 24, atk.y);
@@ -773,20 +857,41 @@ function drawSlopAttack(
     ctx.restore();
   }
 
+  // Blind-Read Challenge Mode: hide text banner so player reads pure Boss motion + energy crescent!
+  if (blindReadMode) {
+    ctx.save();
+    ctx.translate(atk.x, atk.y);
+    ctx.rotate(atk.angle * 0.35);
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = inSweetSpot ? 12 : 8;
+    ctx.beginPath();
+    ctx.arc(16, 0, 36, Math.PI * 0.65, Math.PI * 1.35);
+    ctx.stroke();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(12, 0, 30, Math.PI * 0.72, Math.PI * 1.28);
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
   // 3. The Flying AI Slop Text Blade Banner itself!
   ctx.save();
   ctx.translate(atk.x, atk.y);
   ctx.rotate(atk.angle * 0.45);
 
-  // Measure crisp text box (auto-fit font size for longer authentic AI slop quotes)
-  const fontSize = atk.text.length > 22 ? 17.5 : atk.text.length > 17 ? 19.5 : 21.5;
+  // Measure crisp text box (auto-fit font size + user accessibility textScale!)
+  const baseFont = atk.text.length > 22 ? 17.5 : atk.text.length > 17 ? 19.5 : 21.5;
+  const fontSize = Math.round(baseFont * textScale * 10) / 10;
   ctx.font = `900 ${fontSize}px "Noto Sans SC", sans-serif`;
   const textW = ctx.measureText(atk.text).width;
-  ctx.font = '900 13px "Chakra Petch", "Noto Sans SC", monospace';
+  ctx.font = `900 ${Math.round(13 * textScale)}px "Chakra Petch", "Noto Sans SC", monospace`;
   const tagW = atk.tag ? ctx.measureText(atk.tag).width + 24 : 0;
   const padX = 20;
   const boxW = Math.max(190, textW + tagW + padX * 2);
-  const boxH = 52;
+  const boxH = Math.round(52 * Math.max(0.92, Math.min(1.22, textScale)));
 
   // Motion speed streak tail behind the text blade
   const streakGrad = ctx.createLinearGradient(0, 0, boxW * 0.9, 0);
@@ -1335,6 +1440,23 @@ function drawBossUltimateBackdrop(ctx: CanvasRenderingContext2D, frame: RenderFr
     ctx.font = '900 18px "Noto Sans SC", sans-serif';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
     ctx.fillText(`封号进度：${Math.round(bossUltDangerRatio * 100)}%  (切勿弹反中文红光!)`, 0, 26);
+    ctx.restore();
+  } else if (kind === 'omni_slop_singularity') {
+    // Rotating prismatic vortex fusing all 4 boss colors + orbiting glitch emblems!
+    ctx.save();
+    ctx.translate(640, 340);
+    ctx.rotate(time * 1.4);
+    const cols = ['rgba(0,212,255,0.16)', 'rgba(16,217,155,0.16)', 'rgba(168,85,247,0.18)', 'rgba(255,42,75,0.18)'];
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI * 2) / 16;
+      ctx.fillStyle = cols[i % 4]!;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 960, Math.sin(a) * 960);
+      ctx.lineTo(Math.cos(a + 0.19) * 960, Math.sin(a + 0.19) * 960);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
   }
 

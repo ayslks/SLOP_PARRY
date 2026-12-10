@@ -1,4 +1,4 @@
-import type { BossId } from './types';
+import type { AttackKind, BossId, TelegraphType } from './types';
 
 export interface BossRenderState {
   id: BossId;
@@ -6,15 +6,25 @@ export interface BossRenderState {
   phase: 1 | 2;
   /** 0..1 hit flash white/inverted intensity */
   hitFlash: number;
-  /** 0..1 windup anticipation pull-back */
+  /** 0..1 impact-synced anticipation pull-back */
   windup: number;
-  /** 0..1 forward lunge attack extension */
+  /** 0..1 forward lunge attack extension peaking RIGHT at impact moment */
   lunge: number;
   stunned: boolean;
   /** 0..1 HP ratio for subtle battle damage */
   hpRatio: number;
   /** True during monochrome impact frames */
   impactSilhouette?: boolean;
+  /** Current physical telegraph pose synced to upcoming attack impact */
+  telegraphType?: TelegraphType | null;
+  /** Kind of upcoming attack ('parry' golden glint vs 'dodge' crimson charge) */
+  telegraphKind?: AttackKind | null;
+  /** 0..1 charge buildup peaking right before strike snap */
+  telegraphCharge?: number;
+  /** True when Boss is in recovery vulnerability window (good time for Quick Slash!) */
+  recoveryOpen?: boolean;
+  /** 0..1 glitch disintegration during WIPEOUT */
+  defeatDissolve?: number;
 }
 
 function drawRoundedRect(
@@ -94,18 +104,79 @@ export function drawBossRig(
   scale: number,
   state: BossRenderState,
 ): void {
-  const { id, time, phase, hitFlash, windup, lunge, stunned, impactSilhouette } = state;
+  const {
+    id,
+    time,
+    phase,
+    hitFlash,
+    windup,
+    lunge,
+    stunned,
+    impactSilhouette,
+    telegraphType,
+    telegraphKind,
+    telegraphCharge = 0,
+    recoveryOpen = false,
+    defeatDissolve = 0,
+  } = state;
 
   ctx.save();
 
+  // Impact-synchronized squash/stretch & posture choreography per telegraphType!
+  let poseShiftX = windup * 44 - lunge * 86;
+  let poseShiftY = 0;
+  let poseTilt = windup * 0.14 - lunge * 0.2;
+  let scaleX = 1;
+  let scaleY = 1;
+
+  if (!stunned && telegraphType && telegraphCharge > 0.05) {
+    if (telegraphType === 'overhead') {
+      // Rise high & pull back before crashing down!
+      poseShiftY -= telegraphCharge * 34;
+      poseTilt += telegraphCharge * 0.22;
+      scaleY = 1 + telegraphCharge * 0.08;
+      scaleX = 1 - telegraphCharge * 0.05;
+    } else if (telegraphType === 'thrust') {
+      // Coil tight horizontally, then snap forward like a coiled spring
+      poseShiftX += telegraphCharge * 28;
+      scaleX = 1 - telegraphCharge * 0.1;
+      scaleY = 1 + telegraphCharge * 0.07;
+    } else if (telegraphType === 'sweep') {
+      // Drop low & twist for wide sweeping cleave
+      poseShiftY += telegraphCharge * 22;
+      poseTilt -= telegraphCharge * 0.16;
+      scaleX = 1 + telegraphCharge * 0.08;
+    } else if (telegraphType === 'feint_hold') {
+      // Tense vibrating hold right before sudden snap!
+      poseShiftX += telegraphCharge * 32 + Math.sin(time * 58) * 5 * telegraphCharge;
+      poseShiftY -= telegraphCharge * 12;
+      poseTilt += telegraphCharge * 0.18;
+    } else if (telegraphType === 'beam_charge') {
+      // Recoil & inflate with crimson beam charge
+      poseShiftX += telegraphCharge * 26;
+      scaleX = 1 + telegraphCharge * 0.09;
+      scaleY = 1 + telegraphCharge * 0.09;
+    }
+  }
+
+  if (lunge > 0.25 && !stunned) {
+    // Crisp forward stretch right at impact peak!
+    scaleX += lunge * 0.14;
+    scaleY -= lunge * 0.08;
+  }
+
   const hoverY = stunned
-    ? Math.sin(time * 9) * 3 + 22
-    : Math.sin(time * (phase === 2 ? 4.2 : 2.6)) * 11;
-  const shiftX = windup * 34 - lunge * 68 + (hitFlash > 0 ? Math.sin(time * 80) * 10 * hitFlash : 0);
-  const tilt = stunned ? 0.14 : windup * 0.12 - lunge * 0.15;
+    ? Math.sin(time * 9) * 3 + 26
+    : Math.sin(time * (phase === 2 ? 4.2 : 2.6)) * 11 + poseShiftY;
+  const shiftX = poseShiftX + (hitFlash > 0 ? Math.sin(time * 80) * 10 * hitFlash : 0);
+  const tilt = stunned ? 0.18 : poseTilt;
 
   ctx.translate(x + shiftX * scale, y + hoverY * scale);
-  ctx.scale(scale, scale);
+  if (defeatDissolve > 0) {
+    ctx.globalAlpha = Math.max(0.18, 1 - defeatDissolve * 0.82);
+    ctx.translate(Math.sin(time * 75) * 14 * defeatDissolve, defeatDissolve * 24);
+  }
+  ctx.scale(scale * scaleX, scale * scaleY);
   ctx.rotate(tilt);
 
   // Phase 2 Overdrive back aura
@@ -115,6 +186,7 @@ export function drawBossRig(
       fangyulong: 'rgba(255, 184, 0, 0.28)',
       jiqimao: 'rgba(255, 77, 158, 0.3)',
       xianliuke: 'rgba(255, 51, 85, 0.3)',
+      omnislop: 'rgba(255, 42, 75, 0.34)',
     };
     ctx.save();
     const pulse = 1 + Math.sin(time * 10) * 0.08;
@@ -142,8 +214,59 @@ export function drawBossRig(
     drawFangyulong(ctx, state);
   } else if (id === 'jiqimao') {
     drawJiqimao(ctx, state);
-  } else {
+  } else if (id === 'xianliuke') {
     drawXianliuke(ctx, state);
+  } else {
+    drawOmniSlop(ctx, state);
+  }
+
+  // Action-first Impact-Synced Weapon Glint / Charge Core (allows reading Boss purely by animation!)
+  if (!stunned && !impactSilhouette && telegraphCharge > 0.12 && telegraphKind) {
+    const isParry = telegraphKind === 'parry';
+    const glintColor = isParry ? '#FFE600' : '#FF2A4B';
+    const gx = telegraphType === 'overhead' ? -40 : telegraphType === 'beam_charge' ? -78 : -96;
+    const gy = telegraphType === 'overhead' ? -104 : telegraphType === 'sweep' ? 42 : -6;
+    ctx.save();
+    ctx.translate(gx, gy);
+    // Converging charge ring around boss weapon/extremity
+    const ringR = Math.max(12, 68 * (1 - telegraphCharge));
+    ctx.strokeStyle = glintColor;
+    ctx.lineWidth = 3.5 + telegraphCharge * 3;
+    ctx.globalAlpha = Math.min(0.95, 0.3 + telegraphCharge * 0.7);
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Sharp Sekiro/ZZZ eye/weapon flash right as charge peaks!
+    if (telegraphCharge > 0.58) {
+      const peak = (telegraphCharge - 0.58) / 0.42;
+      ctx.fillStyle = glintColor;
+      drawSparkleStar(ctx, 0, 0, 34 + peak * 42, 7 + peak * 8, isParry ? 0 : Math.PI / 4);
+      ctx.fillStyle = '#FFFFFF';
+      drawSparkleStar(ctx, 0, 0, 18 + peak * 24, 4 + peak * 4, isParry ? 0 : Math.PI / 4);
+    }
+    ctx.restore();
+  }
+
+  // Boss Recovery Vulnerability Indicator (open window for Quick Slash!)
+  if (recoveryOpen && !stunned && !impactSilhouette) {
+    ctx.save();
+    const pulse = 0.65 + Math.sin(time * 18) * 0.35;
+    ctx.strokeStyle = `rgba(216, 255, 0, ${pulse})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 7]);
+    ctx.beginPath();
+    ctx.arc(-18, 0, 118, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#D8FF00';
+    ctx.strokeStyle = '#090a0f';
+    ctx.lineWidth = 4;
+    ctx.font = '900 13px "Noto Sans SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeText('✦ 破绽 · 可快斩 [F]', -18, -128);
+    ctx.fillText('✦ 破绽 · 可快斩 [F]', -18, -128);
+    ctx.restore();
   }
 
   // Hit flash crisp impact star instead of full-canvas source-atop rectangle
@@ -894,5 +1017,162 @@ function drawXianliuke(ctx: CanvasRenderingContext2D, s: BossRenderState): void 
   ctx.fillStyle = cream;
   ctx.fillRect(32, -6, 26, 12);
   ctx.strokeRect(32, -6, 26, 12);
+  ctx.restore();
+}
+
+// ============================================================
+// BOSS 5 (TRUE FINALE): 缝合总座 (OMNI-SLOP // ∞)
+// Fuses Whale CRT Goggles + Wyrm Wings/Shield + Neko Ears + 5H Clock Halo!
+// ============================================================
+function drawOmniSlop(ctx: CanvasRenderingContext2D, s: BossRenderState): void {
+  const { time, phase, stunned, lunge, impactSilhouette } = s;
+  const ink = '#090b10';
+  const primary = impactSilhouette ? '#0b0c10' : '#FF2A4B';
+  const lime = '#D8FF00';
+  const cyan = '#00F0FF';
+
+  // 1. Glitching Dual-Ring 5H Clockwork + 503 Loading Halo
+  ctx.save();
+  ctx.translate(10, -24);
+  ctx.rotate(time * (phase === 2 ? 4.8 : 2.2));
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 6;
+  ctx.setLineDash([26, 12]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 134, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.rotate(-time * 3.5);
+  ctx.strokeStyle = cyan;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 108, 0, Math.PI * 1.45);
+  ctx.stroke();
+  ctx.strokeStyle = lime;
+  ctx.beginPath();
+  ctx.arc(0, 0, 108, Math.PI * 1.6, Math.PI * 1.95);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Wyrm Armored Cyber-Wings (Left & Right)
+  const wingBeat = Math.sin(time * 6) * 0.16;
+  ctx.save();
+  ctx.translate(32, -28);
+  ctx.rotate(wingBeat);
+  ctx.fillStyle = '#181026';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(96, -94);
+  ctx.lineTo(132, -48);
+  ctx.lineTo(84, 14);
+  ctx.lineTo(116, 36);
+  ctx.lineTo(52, 62);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = lime;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(16, -6);
+  ctx.lineTo(94, -64);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. Monolithic Slop Core Body
+  ctx.save();
+  const bodyGrad = ctx.createLinearGradient(-70, -80, 70, 90);
+  bodyGrad.addColorStop(0, '#00B8FF');
+  bodyGrad.addColorStop(0.35, '#10D99B');
+  bodyGrad.addColorStop(0.7, '#A855F7');
+  bodyGrad.addColorStop(1, '#E8734A');
+  ctx.fillStyle = impactSilhouette ? '#0b0c10' : bodyGrad;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-64, -44);
+  ctx.lineTo(54, -56);
+  ctx.lineTo(74, 34);
+  ctx.lineTo(24, 96);
+  ctx.lineTo(-56, 86);
+  ctx.lineTo(-76, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Central Singularity Core
+  ctx.fillStyle = '#090a0f';
+  ctx.beginPath();
+  ctx.arc(0, 14, 32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = stunned ? '#555' : primary;
+  drawSparkleStar(ctx, 0, 14, 24 + Math.sin(time * 10) * 3, 9, time * 3);
+  ctx.restore();
+
+  // 4. Fused Crown Head (Prismatic Cat Ears + CRT 503/429 Visor + 5H Monocle)
+  ctx.save();
+  ctx.translate(-12, -62);
+  ctx.fillStyle = '#14111f';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 5;
+
+  // Cat Ears
+  ctx.beginPath();
+  ctx.moveTo(-54, -22);
+  ctx.lineTo(-72, -88);
+  ctx.lineTo(-14, -48);
+  ctx.closePath();
+  ctx.fillStyle = '#A855F7';
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(14, -48);
+  ctx.lineTo(72, -88);
+  ctx.lineTo(54, -22);
+  ctx.closePath();
+  ctx.fillStyle = '#00D4FF';
+  ctx.fill();
+  ctx.stroke();
+
+  // CRT Visor Head
+  ctx.fillStyle = '#181424';
+  drawRoundedRect(ctx, -64, -42, 128, 72, 18);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = impactSilhouette ? lime : '#0b0914';
+  drawRoundedRect(ctx, -54, -32, 108, 52, 12);
+  ctx.fill();
+
+  ctx.fillStyle = stunned ? lime : primary;
+  ctx.font = '900 18px "Chakra Petch", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const faceStr = stunned ? 'NULL // 0' : Math.floor(time * 3) % 2 === 0 ? '503×429' : '∞ SLOP';
+  ctx.fillText(faceStr, 0, -6);
+  ctx.restore();
+
+  // 5. Floating Em-Dash Blade + Hex Shield Orbiting Front
+  ctx.save();
+  ctx.translate(-92 - lunge * 44, 18 + Math.sin(time * 6) * 8);
+  ctx.fillStyle = phase === 2 ? primary : lime;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-88, 0);
+  ctx.lineTo(14, -14);
+  ctx.lineTo(26, 0);
+  ctx.lineTo(14, 14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.font = '900 11px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('——✦5H', -26, 1);
   ctx.restore();
 }

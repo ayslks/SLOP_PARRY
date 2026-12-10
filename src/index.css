@@ -185,6 +185,30 @@ body,
   animation: tvFlicker 0.16s steps(2) 2;
 }
 
+@keyframes zzzTouchRipple {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+/* Responsive mobile / narrow viewport layout for Hub */
+@media (max-width: 960px) {
+  .zzz-hub-root {
+    overflow-y: auto !important;
+    height: auto !important;
+    min-height: 100vh;
+  }
+  .zzz-hub-main {
+    grid-template-columns: 1fr !important;
+    overflow: visible !important;
+  }
+}
+
 /* Compact custom scrollbar inside modal */
 ::-webkit-scrollbar {
   width: 6px;

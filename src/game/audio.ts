@@ -1,12 +1,24 @@
-import type { BossAudioConfig } from './types';
+import type { BgmSection, BossAudioConfig, GameSettings } from './types';
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+export interface BeatClockInfo {
+  /** 0..1 progress within current quarter-note beat */
+  beatPhase: number;
+  /** Signed milliseconds to nearest quarter-note beat (-halfBeat..+halfBeat) */
+  proximityMs: number;
+  /** Current BPM */
+  bpm: number;
+}
+
 /**
- * Procedural Web Audio synthesizer & dynamic ZZZ-inspired electro-funk sequencer.
- * Zero external sound files needed; crisp low-latency SFX + reactive boss BGM.
+ * Procedural Web Audio synthesizer & bar-quantized ZZZ × Hi-Fi Rush electro-funk engine.
+ * - Lookahead AudioContext.currentTime scheduling (tight timing, zero setInterval jitter)
+ * - 5 dynamic sections (intro / phase1 / phase2 / ult / outro) switched on bar boundaries
+ * - Exposes exact musical beat proximity for Hi-Fi Rush ON-BEAT parry harmony bonuses
+ * - Separate Master / BGM / SFX volumes + safe no-op in headless Node/Vitest environments
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -16,42 +28,76 @@ export class SoundEngine {
   private sfxGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
+  private masterVol = 0.72;
+  private bgmVol = 0.45;
+  private sfxVol = 0.88;
   private muted = false;
-  private bgmTimer: number | null = null;
+
+  private schedulerTimer: number | null = null;
+  private nextStepAudioTime = 0;
+  private bgmOriginAudioTime = 0;
   private currentStep = 0;
   private activeConfig: BossAudioConfig | null = null;
-  private phase2Active = false;
+  private currentSection: BgmSection = 'intro';
+  private queuedSection: BgmSection | null = null;
+
+  public applySettings(settings: Pick<GameSettings, 'masterVolume' | 'bgmVolume' | 'sfxVolume' | 'muted'>): void {
+    this.masterVol = settings.masterVolume;
+    this.bgmVol = settings.bgmVolume;
+    this.sfxVol = settings.sfxVolume;
+    this.muted = settings.muted;
+    this.syncGains();
+  }
+
+  private syncGains(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVol, t, 0.025);
+    }
+    if (this.bgmGain) {
+      this.bgmGain.gain.setTargetAtTime(this.bgmVol * 0.55, t, 0.03);
+    }
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(this.sfxVol, t, 0.025);
+    }
+  }
 
   public unlock(): void {
+    if (typeof window === 'undefined') return;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.72;
+      this.masterGain.gain.value = this.muted ? 0 : this.masterVol;
       this.masterGain.connect(this.ctx.destination);
 
       this.bgmFilter = this.ctx.createBiquadFilter();
       this.bgmFilter.type = 'lowpass';
-      this.bgmFilter.frequency.value = 8500;
+      this.bgmFilter.frequency.value = 9000;
       this.bgmFilter.Q.value = 1.2;
 
       this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = 0.24;
+      this.bgmGain.gain.value = this.bgmVol * 0.55;
       this.bgmGain.connect(this.bgmFilter);
       this.bgmFilter.connect(this.masterGain);
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.85;
+      this.sfxGain.gain.value = this.sfxVol;
       this.sfxGain.connect(this.masterGain);
 
-      // Create reusable crisp white-noise buffer for percussive hits & shatters
       const sr = this.ctx.sampleRate;
       const buf = this.ctx.createBuffer(1, Math.floor(sr * 0.5), sr);
       const data = buf.getChannelData(0);
+      let s = 0x12345678;
       for (let i = 0; i < data.length; i++) {
-        data[i] = Math.random() * 2 - 1;
+        // Deterministic LCG white noise buffer
+        s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+        data[i] = (s / 4294967296) * 2 - 1;
       }
       this.noiseBuffer = buf;
     }
@@ -67,106 +113,171 @@ export class SoundEngine {
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.03);
-    }
+    this.syncGains();
     return this.muted;
   }
 
   public setSlowMoFilter(active: boolean): void {
     if (!this.bgmFilter || !this.ctx) return;
-    this.bgmFilter.frequency.setTargetAtTime(active ? 520 : 8500, this.ctx.currentTime, 0.06);
+    this.bgmFilter.frequency.setTargetAtTime(active ? 520 : 9000, this.ctx.currentTime, 0.06);
   }
 
   public setPhase2(active: boolean): void {
-    this.phase2Active = active;
+    this.setBgmSection(active ? 'phase2' : 'phase1');
   }
 
-  public startBgm(config: BossAudioConfig): void {
+  /**
+   * Queues a layered section transition that snaps cleanly on the next bar boundary!
+   * (Or switches immediately for urgent `ult` / `outro` cues.)
+   */
+  public setBgmSection(section: BgmSection, immediate = false): void {
+    if (immediate || section === 'ult' || section === 'outro' || this.currentSection === 'intro') {
+      this.currentSection = section;
+      this.queuedSection = null;
+    } else {
+      this.queuedSection = section;
+    }
+  }
+
+  public startBgm(config: BossAudioConfig, initialSection: BgmSection = 'intro'): void {
     this.unlock();
     this.stopBgm();
     this.activeConfig = config;
     this.currentStep = 0;
-    this.phase2Active = false;
+    this.currentSection = initialSection;
+    this.queuedSection = null;
 
-    const stepMs = (60 / config.bpm / 4) * 1000;
-    this.bgmTimer = window.setInterval(() => {
-      this.tickBgm();
-    }, stepMs);
+    if (typeof window === 'undefined' || !this.ctx) return;
+
+    const now = this.ctx.currentTime + 0.04;
+    this.bgmOriginAudioTime = now;
+    this.nextStepAudioTime = now;
+
+    // 25ms lookahead scheduler posting notes 100ms ahead on AudioContext clock
+    this.schedulerTimer = window.setInterval(() => {
+      this.pumpScheduler();
+    }, 25);
   }
 
   public stopBgm(): void {
-    if (this.bgmTimer !== null) {
-      window.clearInterval(this.bgmTimer);
-      this.bgmTimer = null;
+    if (this.schedulerTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
     }
     this.activeConfig = null;
   }
 
-  private tickBgm(): void {
-    if (!this.ctx || !this.bgmGain || !this.activeConfig || this.muted || this.ctx.state !== 'running') {
-      return;
+  /**
+   * Computes musical quarter-note beat phase and signed proximity (ms) to nearest beat.
+   * Uses hardware AudioContext clock when running, or falls back cleanly to simTimeSec.
+   */
+  public getBeatInfo(simTimeSec: number, fallbackBpm = 128): BeatClockInfo {
+    const bpm = this.activeConfig?.bpm ?? fallbackBpm;
+    const beatDurSec = 60 / bpm;
+
+    let elapsed = simTimeSec;
+    if (this.ctx && this.ctx.state === 'running' && this.activeConfig && this.bgmOriginAudioTime > 0) {
+      elapsed = Math.max(0, this.ctx.currentTime - this.bgmOriginAudioTime);
     }
+
+    const beatPos = elapsed / beatDurSec;
+    const beatPhase = beatPos - Math.floor(beatPos);
+    // Signed distance to nearest integer beat in [-0.5, +0.5] beats -> ms
+    const distBeats = beatPhase <= 0.5 ? beatPhase : beatPhase - 1;
+    const proximityMs = distBeats * beatDurSec * 1000;
+    return { beatPhase, proximityMs, bpm };
+  }
+
+  private pumpScheduler(): void {
+    if (!this.ctx || !this.activeConfig || this.ctx.state !== 'running') return;
+    const stepDurSec = 60 / this.activeConfig.bpm / 4;
+    const horizon = this.ctx.currentTime + 0.11;
+
+    while (this.nextStepAudioTime < horizon) {
+      const stepInBar = this.currentStep % 16;
+      if (stepInBar === 0 && this.queuedSection) {
+        this.currentSection = this.queuedSection;
+        this.queuedSection = null;
+      }
+      this.scheduleStep(stepInBar, this.nextStepAudioTime);
+      this.nextStepAudioTime += stepDurSec;
+      this.currentStep++;
+    }
+  }
+
+  private scheduleStep(step: number, when: number): void {
+    if (!this.ctx || !this.bgmGain || !this.activeConfig || this.muted) return;
 
     const cfg = this.activeConfig;
-    const now = this.ctx.currentTime;
-    const step = this.currentStep % 16;
-    this.currentStep++;
+    const sec = this.currentSection;
+    const isPhase2 = sec === 'phase2' || sec === 'ult';
+    const isIntro = sec === 'intro';
+    const isOutro = sec === 'outro';
 
-    // Punchy ZZZ-style 4-on-the-floor / syncopated electro kick
-    if (step === 0 || step === 4 || step === 8 || step === 12 || (this.phase2Active && step === 14)) {
-      this.playKick(now, this.bgmGain, 0.62);
+    // 1. Kick drum (filtered pulse in intro/outro, double-time urgency in ult!)
+    if (!isOutro) {
+      const kickHit =
+        step === 0 ||
+        step === 4 ||
+        step === 8 ||
+        step === 12 ||
+        (isPhase2 && step === 14) ||
+        (sec === 'ult' && (step === 6 || step === 10));
+      if (kickHit) {
+        this.playKick(when, this.bgmGain, isIntro ? 0.36 : sec === 'ult' ? 0.72 : 0.62);
+      }
     }
 
-    // Crisp clap/snare on 4 & 12
-    if (step === 4 || step === 12) {
-      this.playSnare(now, this.bgmGain, 0.34);
+    // 2. Crisp clap/snare
+    if (!isIntro && !isOutro && (step === 4 || step === 12)) {
+      this.playSnare(when, this.bgmGain, sec === 'ult' ? 0.42 : 0.34);
     }
 
-    // Driving 16th hi-hats
-    if (step % 2 === 0 || this.phase2Active) {
+    // 3. Hi-hats
+    if (!isOutro && (step % 2 === 0 || isPhase2)) {
       const accent = step % 4 === 2 ? 0.16 : 0.08;
-      this.playHat(now, this.bgmGain, accent, step % 4 === 2 ? 0.07 : 0.03);
+      this.playHat(when, this.bgmGain, isIntro ? accent * 0.55 : accent, step % 4 === 2 ? 0.07 : 0.03);
     }
 
-    // Funky acid-synth bassline
+    // 4. Acid-synth bassline
     const bassNote = cfg.bassPattern[step];
-    if (bassNote !== undefined && bassNote >= 0) {
+    if (bassNote !== undefined && bassNote >= 0 && (!isOutro || step % 4 === 0)) {
       const freq = midiToFreq(cfg.rootMidi + bassNote);
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       const f = this.ctx.createBiquadFilter();
-      osc.type = cfg.waveform;
-      osc.frequency.setValueAtTime(freq, now);
+      osc.type = isIntro ? 'triangle' : cfg.waveform;
+      osc.frequency.setValueAtTime(freq, when);
 
       f.type = 'lowpass';
-      f.frequency.setValueAtTime(this.phase2Active ? 1600 : 1050, now);
-      f.frequency.exponentialRampToValueAtTime(220, now + 0.14);
+      f.frequency.setValueAtTime(sec === 'ult' ? 2100 : isPhase2 ? 1600 : isIntro ? 680 : 1050, when);
+      f.frequency.exponentialRampToValueAtTime(220, when + 0.14);
 
-      g.gain.setValueAtTime(0.32, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      g.gain.setValueAtTime(isOutro ? 0.16 : isIntro ? 0.22 : 0.32, when);
+      g.gain.exponentialRampToValueAtTime(0.001, when + 0.15);
 
       osc.connect(f);
       f.connect(g);
       g.connect(this.bgmGain);
-      osc.start(now);
-      osc.stop(now + 0.16);
+      osc.start(when);
+      osc.stop(when + 0.16);
     }
 
-    // Phase 2 electric lead stab layer (or occasional accent in Phase 1)
+    // 5. Electric lead & harmonic arp layer for Phase 2 / Ult / Outro
     const leadNote = cfg.leadPattern[step];
-    if (leadNote !== undefined && leadNote >= 0 && (this.phase2Active || step % 4 === 0)) {
-      const freq = midiToFreq(cfg.rootMidi + 12 + leadNote);
+    if (leadNote !== undefined && leadNote >= 0 && (isPhase2 || isOutro || step % 4 === 0)) {
+      const octaveShift = sec === 'ult' ? 24 : 12;
+      const freq = midiToFreq(cfg.rootMidi + octaveShift + leadNote);
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = this.phase2Active ? 'sawtooth' : 'triangle';
-      osc.frequency.setValueAtTime(freq, now);
-      g.gain.setValueAtTime(this.phase2Active ? 0.14 : 0.08, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.type = sec === 'ult' ? 'square' : isPhase2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, when);
+      g.gain.setValueAtTime(sec === 'ult' ? 0.15 : isPhase2 ? 0.13 : 0.075, when);
+      g.gain.exponentialRampToValueAtTime(0.001, when + 0.14);
       osc.connect(g);
       g.connect(this.bgmGain);
-      osc.start(now);
-      osc.stop(now + 0.15);
+      osc.start(when);
+      osc.stop(when + 0.15);
     }
   }
 
@@ -221,12 +332,10 @@ export class SoundEngine {
 
   // ===================== COMBAT SFX =====================
 
-  /** Iconic ZZZ Golden Star Flash SHING! */
   public playYellowFlash(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-
     const freqs = [1318, 1975, 2637];
     freqs.forEach((f, idx) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -244,12 +353,10 @@ export class SoundEngine {
     });
   }
 
-  /** Crimson Unparryable Warning Siren */
   public playRedFlash(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
@@ -262,7 +369,6 @@ export class SoundEngine {
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.value = 1100;
-
     osc.connect(filter);
     filter.connect(g);
     g.connect(this.sfxGain);
@@ -270,8 +376,11 @@ export class SoundEngine {
     osc.stop(now + 0.26);
   }
 
-  /** Ultra-juicy Sekiro x ZZZ Perfect Parry CLANG + Sub Punch + Shatter */
-  public playPerfectParry(chainIndex = 0): void {
+  /**
+   * Sekiro × ZZZ × Hi-Fi Rush Perfect Parry CLANG!
+   * When `onBeat` is true, layers an exhilarating harmonic chord in the boss's musical scale!
+   */
+  public playPerfectParry(chainIndex = 0, onBeat = false): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
@@ -308,7 +417,26 @@ export class SoundEngine {
       osc.stop(now + 0.36);
     });
 
-    // 3. Text shatter glass burst
+    // 3. Hi-Fi Rush On-Beat Musical Harmony Chord!
+    if (onBeat) {
+      const root = (this.activeConfig?.rootMidi ?? 42) + 24;
+      const chordIntervals = [0, 7, 12, 15];
+      chordIntervals.forEach((semi, idx) => {
+        if (!this.ctx || !this.sfxGain) return;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(midiToFreq(root + semi), now + idx * 0.015);
+        g.gain.setValueAtTime(0.14, now + idx * 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.015 + 0.34);
+        osc.connect(g);
+        g.connect(this.sfxGain);
+        osc.start(now + idx * 0.015);
+        osc.stop(now + idx * 0.015 + 0.36);
+      });
+    }
+
+    // 4. Text shatter glass burst
     if (this.noiseBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
@@ -326,7 +454,6 @@ export class SoundEngine {
     }
   }
 
-  /** Early/Partial Guard metallic thud */
   public playGuard(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -344,12 +471,47 @@ export class SoundEngine {
     osc.stop(now + 0.13);
   }
 
-  /** ZZZ Extreme Evasion Time-Warp Whoosh */
+  public playPostureBreak(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [320, 210, 115].forEach((freq, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now + i * 0.03);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.45, now + 0.35);
+      g.gain.setValueAtTime(0.24, now + i * 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now + i * 0.03);
+      osc.stop(now + 0.4);
+    });
+  }
+
+  public playStanceShift(toClose: boolean): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(toClose ? 320 : 520, now);
+    osc.frequency.exponentialRampToValueAtTime(toClose ? 640 : 280, now + 0.07);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
   public playExtremeEvasion(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
@@ -362,14 +524,12 @@ export class SoundEngine {
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(3200, now);
     filter.frequency.exponentialRampToValueAtTime(280, now + 0.28);
-
     osc.connect(filter);
     filter.connect(g);
     g.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.32);
 
-    // Shimmer chime
     const chime = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
     chime.type = 'sine';
@@ -383,7 +543,6 @@ export class SoundEngine {
     chime.stop(now + 0.25);
   }
 
-  /** Quick blade swing / slash */
   public playSlash(pitch = 1): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted || !this.noiseBuffer) return;
@@ -405,7 +564,6 @@ export class SoundEngine {
     src.stop(now + 0.11);
   }
 
-  /** Player took damage */
   public playPlayerHit(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -423,13 +581,11 @@ export class SoundEngine {
     osc.stop(now + 0.25);
   }
 
-  /** Boss Daze hits 100%: massive glass-shatter + brass boom! */
   public playDazeBreak(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
 
-    // Deep cinematic brass drop
     [55, 110, 165].forEach((freq, i) => {
       if (!this.ctx || !this.sfxGain) return;
       const osc = this.ctx.createOscillator();
@@ -450,7 +606,6 @@ export class SoundEngine {
       osc.stop(now + 0.62);
     });
 
-    // High crystalline break
     [1760, 2217, 2637, 3520].forEach((f, idx) => {
       if (!this.ctx || !this.sfxGain) return;
       const osc = this.ctx.createOscillator();
@@ -466,7 +621,6 @@ export class SoundEngine {
     });
   }
 
-  /** Execution Slash Hit */
   public playExecuteSlash(hitNum: number): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -487,7 +641,6 @@ export class SoundEngine {
     osc.stop(now + 0.13);
   }
 
-  /** Massive Anime Finisher / WIPEOUT explosion */
   public playFinisherBoom(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -523,13 +676,10 @@ export class SoundEngine {
     }
   }
 
-  /** Boss Ultimate Activation Siren & Power-Up Drop */
   public playBossUltStart(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-
-    // Dramatic low synth swell + dual alarm pulse
     const bass = this.ctx.createOscillator();
     const bg = this.ctx.createGain();
     bass.type = 'sawtooth';
@@ -564,13 +714,11 @@ export class SoundEngine {
     });
   }
 
-  /** Boss Ultimate Interrupted / Broken! */
   public playBossUltBreak(): void {
     this.playDazeBreak();
-    this.playPerfectParry(6);
+    this.playPerfectParry(6, true);
   }
 
-  /** UI TV channel switch click */
   public playUiClick(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -586,6 +734,24 @@ export class SoundEngine {
     g.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.055);
+  }
+
+  /** Clean crisp woodblock/metronome pulse for the Latency Calibration Wizard */
+  public playCalibrationBeat(accent = false): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(accent ? 1320 : 880, now);
+    osc.frequency.exponentialRampToValueAtTime(accent ? 660 : 440, now + 0.05);
+    g.gain.setValueAtTime(accent ? 0.35 : 0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.07);
   }
 }
 
